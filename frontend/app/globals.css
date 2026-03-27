@@ -1,0 +1,23 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: dark;
+}
+
+html,
+body {
+  background: radial-gradient(circle at 20% 0%, #1e1b4b 0%, #020617 55%, #000 100%);
+  color: #e2e8f0;
+  min-height: 100vh;
+}
+
+::selection {
+  background: rgba(139, 92, 246, 0.45);
+  color: #f8fafc;
+}
+
+.scroll-shadow {
+  mask-image: linear-gradient(to bottom, transparent 0, #000 24px, #000 calc(100% - 24px), transparent 100%);
+}
