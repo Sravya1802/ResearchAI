@@ -72,13 +72,69 @@ class PublicationScraper:
         self.session.headers.update(self.DEFAULT_HEADERS)
 
     def scrape(self, url: str, use_selenium: bool = False) -> List[Paper]:
-        """Scrape one publication index page and return papers."""
+        """Scrape a publication page (listing or single arXiv abstract)."""
         html = self._fetch_selenium(url) if use_selenium else self._fetch_static(url)
         if not html:
             return []
-        papers = self._parse_listing(html, base_url=url)
+
+        if self._looks_like_arxiv_abstract(url):
+            paper = self._parse_arxiv_abstract(html, url)
+            papers = [paper] if paper else []
+        else:
+            papers = self._parse_listing(html, base_url=url)
         logger.info("Scraped %d papers from %s", len(papers), url)
         return papers
+
+    @staticmethod
+    def _looks_like_arxiv_abstract(url: str) -> bool:
+        host = urlparse(url).netloc.lower()
+        path = urlparse(url).path
+        return "arxiv.org" in host and ("/abs/" in path or "/pdf/" in path)
+
+    def _parse_arxiv_abstract(self, html: str, url: str) -> Optional[Paper]:
+        """Extract a single Paper from an arxiv.org abstract page."""
+        soup = BeautifulSoup(html, "html.parser")
+
+        title_el = soup.find("h1", class_="title")
+        title = ""
+        if title_el:
+            title = title_el.get_text(" ", strip=True)
+            if title.lower().startswith("title:"):
+                title = title[len("title:"):].strip()
+
+        abstract = ""
+        abstract_el = soup.find("blockquote", class_="abstract")
+        if abstract_el:
+            abstract = abstract_el.get_text(" ", strip=True)
+            if abstract.lower().startswith("abstract:"):
+                abstract = abstract[len("abstract:"):].strip()
+
+        authors: List[str] = []
+        authors_el = soup.find("div", class_="authors")
+        if authors_el:
+            for link in authors_el.find_all("a"):
+                name = link.get_text(strip=True)
+                if name:
+                    authors.append(name)
+
+        year: Optional[int] = None
+        dateline = soup.find("div", class_="dateline") or soup.find("div", class_="submission-history")
+        if dateline:
+            match = YEAR_RE.search(dateline.get_text(" ", strip=True))
+            if match:
+                year = int(match.group())
+
+        if not title and not abstract:
+            return None
+
+        return Paper(
+            title=title or "Untitled arXiv submission",
+            abstract=abstract,
+            authors=authors[:10],
+            year=year,
+            url=url,
+            source=urlparse(url).netloc,
+        )
 
     def scrape_many(
         self, urls: Iterable[str], use_selenium: bool = False
@@ -162,8 +218,12 @@ class PublicationScraper:
         for tag_name in ("li", "p", "div"):
             for tag in soup.find_all(tag_name):
                 text = tag.get_text(" ", strip=True)
-                if 40 < len(text) < 1500 and YEAR_RE.search(text):
-                    fallback.append(tag)
+                if not (80 < len(text) < 1500 and YEAR_RE.search(text)):
+                    continue
+                # Skip elements that are mostly other publication blocks (avoid double-counting)
+                if any(child.name in ("li", "div", "article") for child in tag.find_all(recursive=False)):
+                    continue
+                fallback.append(tag)
         return fallback
 
     def _extract_paper(
