@@ -10,7 +10,7 @@ export default function HeaderBar({ health }: Props) {
   return (
     <header className="flex items-center justify-between px-6 py-4 border-b border-ink-800/60 backdrop-blur">
       <div className="flex items-center gap-3">
-        <div className="h-9 w-9 rounded-xl bg-gradient-to-br from-accent-500 to-pink-500 grid place-items-center font-bold text-ink-50 shadow-lg shadow-accent-500/30">
+        <div className="h-9 w-9 rounded-xl bg-accent-600 grid place-items-center font-bold text-ink-50 shadow-lg shadow-accent-500/20 ring-1 ring-accent-400/30">
           R
         </div>
         <div>
