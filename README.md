@@ -79,12 +79,13 @@ provides streaming chat, source citations, and on-demand literature reviews.
 
 | Path                                                | Responsibility                                                                                              |
 | --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| [discovery/](discovery/)                            | Topic-search adapters — one file per source (arXiv, PubMed, Semantic Scholar). Uniform `DiscoveredPaper` contract + registry-pattern dispatch. |
 | [scraper/scraper.py](scraper/scraper.py)            | BeautifulSoup + Selenium pipeline. Extracts `Paper(title, abstract, authors, year, url)` from faculty pages.|
 | [preprocessing/text_pipeline.py](preprocessing/text_pipeline.py) | Regex cleaning, sentence splitting, overlapping token-window chunking (512 / 50) using the embedding tokenizer. |
 | [indexer/faiss_index.py](indexer/faiss_index.py)    | Embeds chunks with `all-MiniLM-L6-v2`, stores them in `faiss.IndexFlatIP`, returns top-k cosine hits, save/load to disk. |
 | [rag/qa_chain.py](rag/qa_chain.py)                  | LangChain retriever adapter + custom academic prompt. Uses the official `groq` SDK with streaming. Degrades to retrieval-only output when `GROQ_API_KEY` is missing. |
 | [summarizer/summarizer.py](summarizer/summarizer.py)| Embedding-ranked extractive sentence selection with per-paper diversity cap and Groq-driven literature-review rewrite. |
-| [app.py](app.py)                                    | FastAPI server: `/health`, `/papers`, `/ingest`, `/search`, `/ask` (with SSE streaming), `/summarize`, `/`. |
+| [app.py](app.py)                                    | FastAPI server: `/health`, `/sources`, `/discover`, `/papers`, `/ingest`, `/ingest_papers`, `/search`, `/ask` (with SSE streaming), `/summarize`, `/`. |
 | [config.py](config.py)                              | Centralized environment-driven settings (Groq key/model, embedding model, CORS, chunk sizes).               |
 | [frontend/](frontend/)                              | Next.js 15 + Tailwind chat UI.                                                                              |
 
@@ -168,8 +169,11 @@ Frontend env vars (see [frontend/.env.example](frontend/.env.example)):
 | ------ | ------------- | --------------------------------------------------- | ---------------------------------------------------------------- |
 | GET    | `/`           | —                                                   | Endpoint map.                                                    |
 | GET    | `/health`     | —                                                   | Liveness, index size, Groq key + model status.                   |
+| GET    | `/sources`    | —                                                   | List discovery sources the backend can search.                   |
+| GET    | `/discover`   | `?q=…&source=arxiv\|pubmed\|semantic_scholar&limit=…` | Topic search across a paper source. Returns ranked candidates.   |
 | GET    | `/papers`     | —                                                   | List indexed papers with per-paper chunk counts.                 |
-| POST   | `/ingest`     | `{"urls": [...], "use_selenium": false}`            | Scrape, chunk, embed, append to FAISS, persist.                  |
+| POST   | `/ingest`     | `{"urls": [...], "use_selenium": false}`            | Scrape arbitrary URLs, chunk, embed, append to FAISS, persist.   |
+| POST   | `/ingest_papers` | `{"papers": [DiscoverHit, ...]}`                 | Index pre-fetched `/discover` results directly (no re-scrape).   |
 | POST   | `/search`     | `{"query": "...", "k": 5}`                          | Semantic search; returns top-k chunks with scores.               |
 | POST   | `/ask`        | `{"question": "...", "k": 5, "stream": false}`      | RAG QA. Set `stream: true` for SSE token streaming.              |
 | POST   | `/summarize`  | `{"focus": "...", "max_sentences": 12}`             | Literature review across the indexed corpus.                     |

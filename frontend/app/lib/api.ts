@@ -79,6 +79,44 @@ export function ingestUrls(
   });
 }
 
+export type DiscoverSource = "arxiv" | "pubmed" | "semantic_scholar";
+
+export type DiscoverHit = {
+  source: DiscoverSource;
+  external_id: string;
+  title: string;
+  authors: string[];
+  year: number | null;
+  abstract: string;
+  url: string;
+  categories: string[];
+  venue: string | null;
+  citation_count: number | null;
+  already_indexed: boolean;
+};
+
+export async function discoverPapers(
+  query: string,
+  source: DiscoverSource = "arxiv",
+  limit = 8,
+): Promise<{ source: DiscoverSource; query: string; results: DiscoverHit[] }> {
+  const params = new URLSearchParams({
+    q: query,
+    source,
+    limit: String(limit),
+  });
+  return jsonRequest(`/discover?${params.toString()}`, { method: "GET" });
+}
+
+export function ingestDiscoverHits(
+  hits: DiscoverHit[],
+): Promise<{ papers_scraped: number; chunks_indexed: number; titles: string[] }> {
+  return jsonRequest("/ingest_papers", {
+    method: "POST",
+    body: JSON.stringify({ papers: hits }),
+  });
+}
+
 export function searchChunks(query: string, k = 5) {
   return jsonRequest<{ query: string; results: SearchHit[] }>("/search", {
     method: "POST",

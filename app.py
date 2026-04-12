@@ -16,7 +16,8 @@ import json
 import logging
 from typing import List, Optional
 
-from fastapi import FastAPI, HTTPException
+import requests
+from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
@@ -99,6 +100,32 @@ class PaperRow(BaseModel):
     chunk_count: int
 
 
+class DiscoverHit(BaseModel):
+    source: str
+    external_id: str
+    title: str
+    authors: List[str]
+    year: Optional[int] = None
+    abstract: str
+    url: str
+    categories: List[str] = Field(default_factory=list)
+    venue: Optional[str] = None
+    citation_count: Optional[int] = None
+    already_indexed: bool = False
+
+
+class DiscoverResponse(BaseModel):
+    source: str
+    query: str
+    results: List[DiscoverHit]
+
+
+class IngestPapersRequest(BaseModel):
+    """Index pre-fetched paper metadata (no re-scrape)."""
+
+    papers: List[DiscoverHit] = Field(..., description="Discover hits to index")
+
+
 # ---------------------------------------------------------------------------
 # App + shared state
 # ---------------------------------------------------------------------------
@@ -173,7 +200,10 @@ def root() -> dict:
         "endpoints": {
             "GET  /health": "Liveness + index size + which LLM keys are configured.",
             "GET  /papers": "List indexed papers with their chunk counts.",
+            "GET  /sources": "List discovery sources the backend can search.",
+            "GET  /discover": "Search a source (arxiv|pubmed|semantic_scholar) by topic.",
             "POST /ingest": "Scrape URLs, chunk, embed, append to FAISS, persist.",
+            "POST /ingest_papers": "Index pre-fetched metadata (Discover hits) directly.",
             "POST /search": "Semantic search over indexed chunks.",
             "POST /ask": "RAG QA — answer + cited source chunks. Supports stream=true.",
             "POST /summarize": "Literature review across the indexed corpus.",
@@ -211,6 +241,107 @@ def papers() -> List[PaperRow]:
             )
         by_paper[paper_id].chunk_count += 1
     return list(by_paper.values())
+
+
+from discovery import SOURCE_REGISTRY, search as discover_search
+
+
+def _indexed_external_keys() -> set[str]:
+    """Set of `source:external_id` strings already in the FAISS index."""
+    keys: set[str] = set()
+    for meta in state.index.metadata:
+        inner = meta.get("metadata") or {}
+        source = inner.get("source")
+        external_id = inner.get("external_id")
+        if source and external_id:
+            keys.add(f"{source}:{external_id}")
+    return keys
+
+
+@app.get("/sources")
+def sources() -> dict:
+    """List discovery sources the backend can search."""
+    return {"sources": sorted(SOURCE_REGISTRY.keys())}
+
+
+@app.get("/discover", response_model=DiscoverResponse)
+def discover(
+    q: str = Query(..., min_length=2, description="Free-text topic query."),
+    source: str = Query("arxiv", description="One of: arxiv, pubmed, semantic_scholar"),
+    limit: int = Query(8, ge=1, le=25),
+) -> DiscoverResponse:
+    """Search a paper source by topic and return ranked candidates."""
+    if source not in SOURCE_REGISTRY:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unknown source '{source}'. Try one of: {sorted(SOURCE_REGISTRY)}",
+        )
+
+    try:
+        papers = discover_search(source, q, limit)
+    except requests.RequestException as exc:
+        raise HTTPException(status_code=502, detail=f"{source} API error: {exc}") from exc
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=500, detail=f"{source} failed: {exc}") from exc
+
+    indexed = _indexed_external_keys()
+    hits = [
+        DiscoverHit(
+            source=p.source,
+            external_id=p.external_id,
+            title=p.title,
+            authors=p.authors,
+            year=p.year,
+            abstract=p.abstract,
+            url=p.url,
+            categories=p.categories,
+            venue=p.venue,
+            citation_count=p.citation_count,
+            already_indexed=f"{p.source}:{p.external_id}" in indexed,
+        )
+        for p in papers
+    ]
+    return DiscoverResponse(source=source, query=q, results=hits)
+
+
+@app.post("/ingest_papers", response_model=IngestResponse)
+def ingest_papers(req: IngestPapersRequest) -> IngestResponse:
+    """Index pre-fetched paper metadata directly (no re-scrape)."""
+    docs: List[dict] = []
+    titles: List[str] = []
+    for hit in req.papers:
+        if not (hit.title or hit.abstract):
+            continue
+        paper_id = f"{hit.source}:{hit.external_id}"
+        docs.append({
+            "id": paper_id,
+            "title": hit.title,
+            "abstract": hit.abstract,
+            "url": hit.url,
+            "year": hit.year,
+            "authors": hit.authors,
+            "venue": hit.venue,
+            "source": hit.source,
+            "external_id": hit.external_id,
+            "citation_count": hit.citation_count,
+        })
+        titles.append(hit.title)
+
+    if not docs:
+        raise HTTPException(status_code=422, detail="No usable papers supplied.")
+
+    chunks = state.pipeline.chunk_documents(docs)
+    if not chunks:
+        raise HTTPException(status_code=422, detail="Papers produced no chunkable text.")
+
+    state.index.add(chunks)
+    state.index.save(settings.index_dir)
+
+    return IngestResponse(
+        papers_scraped=len(docs),
+        chunks_indexed=len(chunks),
+        titles=titles,
+    )
 
 
 @app.post("/ingest", response_model=IngestResponse)

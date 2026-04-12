@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { SearchHit, streamAnswer } from "../lib/api";
+import DiscoverHome from "./DiscoverHome";
 
 type Message =
   | { role: "user"; id: string; content: string }
@@ -15,16 +16,12 @@ type Message =
       error?: string | null;
     };
 
-const SUGGESTED = [
-  "What methods does this group propose for long-document modeling?",
-  "Summarize the main contributions of the most recent paper.",
-  "What datasets are used for evaluation across these papers?",
-];
-
 export default function ChatPanel({
   hasIndex,
+  onIngest,
 }: {
   hasIndex: boolean;
+  onIngest: () => Promise<void> | void;
 }) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
@@ -99,7 +96,11 @@ export default function ChatPanel({
     <section className="flex h-full min-h-0 flex-1 flex-col">
       <div className="flex-1 overflow-y-auto px-6 py-6 scroll-shadow">
         {messages.length === 0 ? (
-          <EmptyState hasIndex={hasIndex} onPick={(q) => setInput(q)} />
+          <DiscoverHome
+            hasIndex={hasIndex}
+            onIngest={onIngest}
+            onAskSuggestion={(q) => setInput(q)}
+          />
         ) : (
           <div className="mx-auto flex max-w-3xl flex-col gap-6">
             {messages.map((message) =>
@@ -251,47 +252,6 @@ function Sources({
         ))}
       </ul>
     </details>
-  );
-}
-
-function EmptyState({
-  hasIndex,
-  onPick,
-}: {
-  hasIndex: boolean;
-  onPick: (q: string) => void;
-}) {
-  return (
-    <div className="mx-auto max-w-2xl pt-10 text-center">
-      <h1 className="bg-gradient-to-r from-accent-400 to-pink-400 bg-clip-text text-4xl font-semibold text-transparent">
-        Ask the corpus.
-      </h1>
-      <p className="mt-3 text-sm text-ink-400">
-        ResearchAI ingests publication pages, indexes them with FAISS and{" "}
-        <code className="font-mono text-ink-200">all-MiniLM-L6-v2</code>{" "}
-        embeddings, and answers with Groq-powered retrieval-augmented
-        generation.
-      </p>
-
-      <div className="mt-8 grid gap-3 text-left sm:grid-cols-3">
-        {SUGGESTED.map((suggestion) => (
-          <button
-            key={suggestion}
-            disabled={!hasIndex}
-            onClick={() => onPick(suggestion)}
-            className="rounded-xl border border-ink-800 bg-ink-900/30 p-3 text-sm text-ink-300 transition hover:border-accent-500 hover:text-ink-100 disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            {suggestion}
-          </button>
-        ))}
-      </div>
-
-      {!hasIndex && (
-        <div className="mt-6 rounded-lg border border-dashed border-ink-800 px-4 py-3 text-xs text-ink-500">
-          The index is empty. Use the sidebar to scrape a publication page first.
-        </div>
-      )}
-    </div>
   );
 }
 

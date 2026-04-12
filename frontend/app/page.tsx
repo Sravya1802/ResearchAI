@@ -47,7 +47,10 @@ export default function Home() {
             setDrawerOpen(true);
           }}
         />
-        <ChatPanel hasIndex={(health?.indexed_chunks ?? 0) > 0} />
+        <ChatPanel
+          hasIndex={(health?.indexed_chunks ?? 0) > 0}
+          onIngest={refresh}
+        />
       </div>
       <SummaryDrawer
         paperId={drawerPaper}
